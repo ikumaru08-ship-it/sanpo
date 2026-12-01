@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="散歩距離">
+<meta name="theme-color" content="#ffffff">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>散歩コース距離</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --red:#e8473c; --green:#2f9e6a; --ink:#1d2433; --sub:#6b7385;
+    --bg:#ffffff; --line:#e3e6ec;
+    --st:env(safe-area-inset-top,0px); --sb:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;position:fixed;inset:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--ink);
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #map{position:fixed;inset:0;touch-action:none !important;background:#eef1f4}
+  #map.tool-draw{cursor:crosshair}
+  #map.tool-erase{cursor:cell}
+
+  /* 検索バー */
+  #top{position:fixed;left:0;right:0;top:0;padding:calc(var(--st) + 10px) 10px 0;z-index:1000;pointer-events:none}
+  #searchBox{display:flex;gap:6px;pointer-events:auto;background:var(--bg);border-radius:14px;
+    box-shadow:0 2px 12px rgba(0,0,0,.18);padding:6px}
+  #q{flex:1;min-width:0;border:none;outline:none;font-size:16px;padding:8px 10px;background:transparent;
+    -webkit-user-select:text;user-select:text;color:var(--ink)}
+  #searchBtn{border:none;background:var(--ink);color:#fff;border-radius:10px;padding:0 14px;font-size:15px;font-weight:600}
+  #results{pointer-events:auto;margin-top:6px;background:var(--bg);border-radius:14px;
+    box-shadow:0 2px 12px rgba(0,0,0,.18);max-height:45vh;overflow:auto;display:none;-webkit-overflow-scrolling:touch}
+  #results div{padding:11px 14px;border-bottom:1px solid var(--line);font-size:14px;line-height:1.35}
+  #results div:last-child{border-bottom:none}
+  #results div small{display:block;color:var(--sub);font-size:12px;margin-top:2px}
+  #results div:active{background:#f2f4f7}
+
+  /* 下のパネル */
+  #bottom{position:fixed;left:0;right:0;bottom:0;z-index:1000;padding:0 10px calc(var(--sb) + 10px);pointer-events:none}
+  #card{pointer-events:auto;background:var(--bg);border-radius:18px;box-shadow:0 -2px 16px rgba(0,0,0,.16);padding:12px 12px 10px}
+  #dist{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 4px 10px}
+  #dist .big{font-size:32px;font-weight:800;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+  #dist .big span{font-size:16px;font-weight:700;margin-left:3px;color:var(--sub)}
+  #dist .sub{font-size:13px;color:var(--sub);text-align:right;line-height:1.4}
+  #tools{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+  #tools button{border:1px solid var(--line);background:#f6f7f9;border-radius:12px;padding:7px 0 6px;
+    font-size:11px;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:2px}
+  #tools button .ic{font-size:19px;line-height:1.1}
+  #tools button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  #tools button#bDraw.on{background:var(--red);border-color:var(--red)}
+  #tools button#bErase.on{background:#3f6ee8;border-color:#3f6ee8}
+  #tools button:disabled{opacity:.35}
+  #hint{font-size:12px;color:var(--sub);text-align:center;padding-top:8px;min-height:1.2em}
+
+  /* 消しゴムの円 */
+  #eraser{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;
+    border:2px solid #3f6ee8;background:rgba(63,110,232,.15);pointer-events:none;z-index:900;display:none}
+
+  /* Leafletのコントロール位置を検索バー/パネルに重ならないように */
+  .leaflet-top{top:calc(var(--st) + 64px)}
+  .leaflet-bottom{bottom:calc(var(--sb) + 182px)}
+  .leaflet-control-layers-expanded{font-size:14px}
+  .leaflet-control-attribution{font-size:9px}
+  #toast{position:fixed;left:50%;top:calc(var(--st) + 70px);transform:translateX(-50%);background:rgba(29,36,51,.9);
+    color:#fff;font-size:13px;padding:8px 14px;border-radius:20px;z-index:1100;display:none;white-space:nowrap}
+  #ask{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1200;display:none;align-items:center;justify-content:center}
+  #ask .box{background:#fff;border-radius:16px;padding:18px 18px 14px;width:min(300px,86vw);text-align:center}
+  #ask p{margin:4px 0 16px;font-size:15px;font-weight:600}
+  #ask .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #ask button{border:none;border-radius:10px;padding:12px 0;font-size:15px;background:#eef0f3;color:var(--ink)}
+  #ask button.danger{background:var(--red);color:#fff;font-weight:700}
+</style>
+</head>
+<body>
+<div id="map"><div id="eraser"></div></div>
+
+<div id="top">
+  <form id="searchBox" autocomplete="off">
+    <input id="q" type="search" placeholder="場所を検索(例: 万博記念公園)" enterkeyhint="search">
+    <button id="searchBtn" type="submit">検索</button>
+  </form>
+  <div id="results"></div>
+</div>
+
+<div id="bottom">
+  <div id="card">
+    <div id="dist">
+      <div class="big" id="dBig">0<span>m</span></div>
+      <div class="sub" id="dSub">徒歩 約0分<br>約0歩</div>
+    </div>
+    <div id="tools">
+      <button id="bPan" class="on"><span class="ic">✋</span>移動</button>
+      <button id="bDraw"><span class="ic">✏️</span>描く</button>
+      <button id="bErase"><span class="ic">🧽</span>消す</button>
+      <button id="bSnap"><span class="ic">🛣️</span>補正</button>
+      <button id="bUndo" disabled><span class="ic">↩️</span>戻す</button>
+      <button id="bClear"><span class="ic">🗑️</span>全消去</button>
+      <button id="bLoc"><span class="ic">📍</span>現在地</button>
+    </div>
+    <div id="hint">「描く」を押して、地図を指でなぞってください</div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="ask">
+  <div class="box">
+    <p>描いた線をすべて消しますか?</p>
+    <div class="row"><button id="askNo">やめる</button><button id="askYes" class="danger">消す</button></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+  'use strict';
+  const DEMO = false;          // true: Claude内試用版(デモ地図、検索・現在地なし)
+  const KEY = DEMO ? 'sanpo_course_demo' : 'sanpo_course_v1';
+  const ERASE_R = 22;          // 消しゴム半径(px)
+  const JOIN_R = 28;           // この距離内から描き始めると前の線につながる(px)
+  const WALK_M_PER_MIN = 80;   // 徒歩 時速4.8km
+  const STEP_M = 0.7;          // 歩幅
+  const GRID_S = 120;          // デモ地図の道の間隔(投影座標。緯度35度付近で約100m)
+  const ROUTER = 'https://routing.openstreetmap.de/routed-foot/route/v1/driving/'; // 徒歩ルート(OSRM)
+
+  // ---------- 保存データの読み込み ----------
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch(e) { saved = null; }
+
+  // ---------- 地図 ----------
+  const map = L.map('map', { zoomControl:false, tap:false })
+    .setView(saved && saved.center ? saved.center : [34.70, 135.50], saved && saved.zoom ? saved.zoom : 14);
+
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  const gsi = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png',
+    { maxZoom:19, maxNativeZoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>' });
+  const photo = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',
+    { maxZoom:19, maxNativeZoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>' });
+  if (DEMO){
+    // 端末内で描くデモ地図: 約100mごとの道、500mごとの大通り、ところどころ公園
+    const S = GRID_S;
+    const FakeTown = L.GridLayer.extend({
+      createTile(coords){
+        const c = document.createElement('canvas');
+        const size = this.getTileSize();
+        c.width = size.x; c.height = size.y;
+        const g = c.getContext('2d');
+        const crs = map.options.crs, sc = crs.scale(coords.z);
+        const nw = crs.transformation.untransform(coords.scaleBy(size), sc);
+        const se = crs.transformation.untransform(coords.scaleBy(size).add(size), sc);
+        const ppm = size.x / (se.x - nw.x);
+        const X = x => (x - nw.x) * ppm, Y = y => (nw.y - y) * ppm;
+        g.fillStyle = '#ece8df'; g.fillRect(0, 0, size.x, size.y);
+        const i0 = Math.floor(nw.x / S), i1 = Math.ceil(se.x / S);
+        const j0 = Math.floor(se.y / S), j1 = Math.ceil(nw.y / S);
+        if (S * ppm >= 4){
+          for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++){
+            const h = Math.abs((i * 73856093) ^ (j * 19349663)) % 11;
+            if (h === 0){ g.fillStyle = '#cfe6c4'; g.fillRect(X(i*S), Y((j+1)*S), S*ppm, S*ppm); }
+            else if (h === 1){ g.fillStyle = '#c9dff0'; g.fillRect(X(i*S), Y((j+1)*S), S*ppm, S*ppm); }
+          }
+        }
+        const road = (k, major, vertical) => {
+          const w = Math.max(major ? 2 : 1, (major ? 14 : 7) * ppm);
+          g.fillStyle = major ? '#fbe3a3' : '#ffffff';
+          if (vertical) g.fillRect(X(k*S) - w/2, 0, w, size.y);
+          else g.fillRect(0, Y(k*S) - w/2, size.x, w);
+        };
+        const showMinor = S * ppm >= 8;
+        for (let i = i0; i <= i1; i++) if (i % 5 === 0 || showMinor) road(i, i % 5 === 0, true);
+        for (let j = j0; j <= j1; j++) if (j % 5 === 0 || showMinor) road(j, j % 5 === 0, false);
+        return c;
+      }
+    });
+    new FakeTown({ maxZoom:19, attribution:'デモ地図(1区画≒100m)' }).addTo(map);
+  } else {
+    osm.addTo(map);
+    L.control.layers({ '標準地図':osm, '地理院地図':gsi, '航空写真':photo }, null, { position:'topright' }).addTo(map);
+  }
+  L.control.zoom({ position:'topright', zoomInTitle:'拡大', zoomOutTitle:'縮小' }).addTo(map);
+  L.control.scale({ position:'bottomleft', imperial:false }).addTo(map);
+
+  const lineStyle = { color:'#e8473c', weight:6, opacity:.92, lineCap:'round', lineJoin:'round', interactive:false };
+  const lineLayer = L.layerGroup().addTo(map);
+  const markLayer = L.layerGroup().addTo(map);
+
+  // ---------- 状態 ----------
+  let strokes = (saved && Array.isArray(saved.strokes)) ? saved.strokes : [];  // [[ [lat,lng], ... ], ...]
+  let history = [];
+  let mode = 'pan';
+  let gesture = null;            // 進行中の描画/消去
+  const pointers = new Set();
+  let blocked = false;           // 2本指操作中は描画しない
+
+  const $ = id => document.getElementById(id);
+  const el = map.getContainer();
+  const eraserEl = $('eraser');
+
+  // ---------- 距離 ----------
+  function lineLen(pts){
+    let d = 0;
+    for (let i = 1; i < pts.length; i++) d += map.distance(pts[i-1], pts[i]);
+    return d;
+  }
+  function totalLen(extra){
+    let d = 0;
+    for (const s of strokes) d += lineLen(s);
+    if (extra) d += extra;
+    return d;
+  }
+  function showDistance(m){
+    if (m < 1000) $('dBig').innerHTML = Math.round(m) + '<span>m</span>';
+    else $('dBig').innerHTML = (m/1000).toFixed(2) + '<span>km</span>';
+    const min = Math.round(m / WALK_M_PER_MIN);
+    const steps = Math.round(m / STEP_M);
+    const t = min >= 60 ? Math.floor(min/60) + '時間' + (min%60) + '分' : min + '分';
+    $('dSub').innerHTML = '徒歩 約' + t + '<br>約' + steps.toLocaleString() + '歩';
+  }
+
+  // ---------- 描画 ----------
+  function render(doSave){
+    lineLayer.clearLayers();
+    for (const s of strokes) L.polyline(s, lineStyle).addTo(lineLayer);
+    if (strokes.length){
+      const first = strokes[0][0], last = strokes[strokes.length-1];
+      L.circleMarker(first, { radius:7, color:'#fff', weight:2, fillColor:'#2f9e6a', fillOpacity:1, interactive:false }).addTo(lineLayer);
+      L.circleMarker(last[last.length-1], { radius:7, color:'#fff', weight:2, fillColor:'#1d2433', fillOpacity:1, interactive:false }).addTo(lineLayer);
+    }
+    showDistance(totalLen());
+    $('bUndo').disabled = history.length === 0;
+    if (doSave !== false) save();
+  }
+  function save(){
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ strokes, center:[map.getCenter().lat, map.getCenter().lng], zoom:map.getZoom() }));
+    } catch(e) {}
+  }
+  function pushHistory(snap){
+    history.push(snap || JSON.stringify(strokes));
+    if (history.length > 100) history.shift();
+  }
+
+  // ---------- モード ----------
+  const hints = {
+    pan: '「描く」を押して、地図を指でなぞってください',
+    draw: '指でなぞって描く/2本指で移動・拡大。線の端から描くとつながります',
+    erase: '消したい所を指でこする/2本指で移動・拡大'
+  };
+  function setMode(m){
+    mode = m;
+    const pan = m === 'pan';
+    if (pan){ map.dragging.enable(); map.doubleClickZoom.enable(); map.boxZoom.enable(); }
+    else { map.dragging.disable(); map.doubleClickZoom.disable(); map.boxZoom.disable(); }
+    map.touchZoom.enable();
+    $('bPan').classList.toggle('on', m==='pan');
+    $('bDraw').classList.toggle('on', m==='draw');
+    $('bErase').classList.toggle('on', m==='erase');
+    el.classList.toggle('tool-draw', m==='draw');
+    el.classList.toggle('tool-erase', m==='erase');
+    $('hint').textContent = hints[m];
+  }
+  $('bPan').onclick = () => setMode('pan');
+  $('bDraw').onclick = () => setMode('draw');
+  $('bErase').onclick = () => setMode('erase');
+
+  // ---------- 消しゴム ----------
+  function eraseAt(p){
+    let changed = false;
+    const out = [];
+    for (const s of strokes){
+      const cps = s.map(q => map.latLngToContainerPoint(q));
+      let cur = [];
+      for (let i = 0; i < s.length; i++){
+        if (cps[i].distanceTo(p) <= ERASE_R){
+          changed = true;
+          if (cur.length >= 2) out.push(cur);
+          cur = [];
+          continue;
+        }
+        if (cur.length && L.LineUtil.pointToSegmentDistance(p, cps[i-1], cps[i]) <= ERASE_R){
+          changed = true;
+          if (cur.length >= 2) out.push(cur);
+          cur = [];
+        }
+        cur.push(s[i]);
+      }
+      if (cur.length >= 2) out.push(cur);
+    }
+    if (changed){ strokes = out; render(false); }
+  }
+  function showEraser(p){
+    eraserEl.style.display = 'block';
+    eraserEl.style.left = p.x + 'px';
+    eraserEl.style.top = p.y + 'px';
+  }
+
+  // ---------- 指の操作 ----------
+  function cpOf(e){ return map.mouseEventToContainerPoint(e); }
+
+  function cancelGesture(){
+    if (!gesture) return;
+    if (gesture.type === 'draw'){
+      lineLayer.removeLayer(gesture.line);
+      render(false);
+    } else {
+      strokes = JSON.parse(gesture.snap);
+      render(false);
+    }
+    eraserEl.style.display = 'none';
+    gesture = null;
+  }
+
+  el.addEventListener('pointerdown', e => {
+    pointers.add(e.pointerId);
+    if (mode === 'pan') return;
+    if (e.target.closest && e.target.closest('.leaflet-control')) return;
+    if (pointers.size > 1){ blocked = true; cancelGesture(); return; }
+    if (blocked) return;
+    e.preventDefault();
+    const p = cpOf(e);
+
+    if (mode === 'draw'){
+      // 既存の線の終点の近くから描き始めたら、その線の続きにする
+      let joinIdx = -1, best = JOIN_R;
+      strokes.forEach((s, i) => {
+        const d = map.latLngToContainerPoint(s[s.length-1]).distanceTo(p);
+        if (d < best){ best = d; joinIdx = i; }
+      });
+      let start;
+      if (joinIdx >= 0){ const q = strokes[joinIdx]; start = q[q.length-1].slice(); }
+      else { const ll = map.containerPointToLatLng(p); start = [ll.lat, ll.lng]; }
+      gesture = { type:'draw', id:e.pointerId, pts:[start], joinIdx, last:p, len:0 };
+      gesture.line = L.polyline([start], lineStyle).addTo(lineLayer);
+    } else {
+      gesture = { type:'erase', id:e.pointerId, snap:JSON.stringify(strokes) };
+      showEraser(p);
+      eraseAt(p);
+    }
+    try { el.setPointerCapture(e.pointerId); } catch(_) {}
+  }, { passive:false });
+
+  el.addEventListener('pointermove', e => {
+    if (!gesture || e.pointerId !== gesture.id) return;
+    e.preventDefault();
+    const p = cpOf(e);
+    if (gesture.type === 'draw'){
+      if (p.distanceTo(gesture.last) < 3) return;
+      const ll = map.containerPointToLatLng(p);
+      const prev = gesture.pts[gesture.pts.length-1];
+      gesture.len += map.distance(prev, ll);
+      gesture.pts.push([ll.lat, ll.lng]);
+      gesture.line.addLatLng(ll);
+      gesture.last = p;
+      showDistance(totalLen(gesture.len));
+    } else {
+      showEraser(p);
+      eraseAt(p);
+    }
+  }, { passive:false });
+
+  function endPointer(e){
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) blocked = false;
+    if (!gesture || e.pointerId !== gesture.id) return;
+    const g = gesture; gesture = null;
+    if (g.type === 'draw'){
+      lineLayer.removeLayer(g.line);
+      if (g.pts.length >= 2){
+        pushHistory();
+        if (g.joinIdx >= 0) strokes[g.joinIdx] = strokes[g.joinIdx].concat(g.pts.slice(1));
+        else strokes.push(g.pts);
+      }
+      render();
+    } else {
+      eraserEl.style.display = 'none';
+      if (JSON.stringify(strokes) !== g.snap) pushHistory(g.snap);
+      render();
+    }
+  }
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', endPointer);
+  // 2本指操作は touch イベントでも検知(iPhone対策)
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length > 1 && mode !== 'pan'){ blocked = true; cancelGesture(); }
+  }, { passive:true });
+  el.addEventListener('touchend', e => { if (e.touches.length === 0){ blocked = false; pointers.clear(); } }, { passive:true });
+
+  // ---------- 道に沿って補正 ----------
+  const CRS = L.CRS.EPSG3857;
+  const toP = ll => CRS.project(L.latLng(ll[0], ll[1]));
+  const toLL = p => { const ll = CRS.unproject(p); return [ll.lat, ll.lng]; };
+  const dP = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  // 一定間隔で点を打ち直す(投影座標)
+  function resampleP(P, step){
+    const out = [P[0]];
+    let carry = 0;
+    for (let i = 1; i < P.length; i++){
+      const a = P[i-1], b = P[i], L0 = dP(a, b);
+      let t = step - carry;
+      while (t <= L0){ out.push(L.point(a.x + (b.x-a.x)*t/L0, a.y + (b.y-a.y)*t/L0)); t += step; }
+      carry = L0 - (t - step);
+    }
+    const last = P[P.length-1];
+    if (dP(out[out.length-1], last) > 1e-6) out.push(last);
+    return out;
+  }
+  // 重複点と、同じ向きに一直線に並ぶ点をまとめる
+  function tidy(P){
+    const out = [];
+    for (const p of P){
+      if (out.length && dP(out[out.length-1], p) < 0.5) continue;
+      if (out.length >= 2){
+        const a = out[out.length-2], b = out[out.length-1];
+        const cr = (b.x-a.x)*(p.y-b.y) - (b.y-a.y)*(p.x-b.x);
+        const dot = (b.x-a.x)*(p.x-b.x) + (b.y-a.y)*(p.y-b.y);
+        if (Math.abs(cr) < 0.02 * dP(a,b) * dP(b,p) + 1e-9 && dot > 0){ out[out.length-1] = p; continue; }
+      }
+      out.push(p);
+    }
+    return out;
+  }
+  // 補正でできる短い「行って戻る」ひげを取り除く(意図した往復は長いので残る)
+  function removeSpurs(P, maxLen, tol){
+    let i = 1;
+    while (i < P.length - 1){
+      const a = P[i-1], t = P[i], b = P[i+1];
+      const l1 = dP(a, t), l2 = dP(t, b);
+      const cos = ((t.x-a.x)*(b.x-t.x) + (t.y-a.y)*(b.y-t.y)) / (l1*l2 || 1);
+      if (cos > -0.94){ i++; continue; }
+      let Lx = i-1, Rx = i+1, len = l1;
+      if (dP(P[Lx], P[Rx]) < tol){
+        while (Lx > 0 && Rx < P.length-1 && dP(P[Lx-1], P[Rx+1]) < tol){ len += dP(P[Lx-1], P[Lx]); Lx--; Rx++; }
+        if (len < maxLen){ P.splice(Lx+1, Rx-Lx); i = Math.max(1, Lx); continue; }
+      } else if (Math.min(l1, l2) < maxLen){ P.splice(i, 1); i = Math.max(1, i-1); continue; }
+      i++;
+    }
+    return P;
+  }
+
+  // デモ地図用: 碁盤の目の道に吸い付ける
+  function snapGrid(pts){
+    const S = GRID_S;
+    const R = resampleP(pts.map(toP), S/4);
+    const sn = R.map(p => {
+      const vx = Math.round(p.x/S)*S, hy = Math.round(p.y/S)*S;
+      return Math.abs(p.x-vx) <= Math.abs(p.y-hy) ? { x:vx, y:p.y, o:'v', k:vx } : { x:p.x, y:hy, o:'h', k:hy };
+    });
+    const out = [L.point(sn[0].x, sn[0].y)];
+    for (let i = 1; i < sn.length; i++){
+      const A = sn[i-1], B = sn[i];
+      if (A.o === B.o && A.k !== B.k){
+        const m = Math.round(((A.o==='v' ? A.y+B.y : A.x+B.x)/2)/S)*S;
+        if (A.o === 'v'){ out.push(L.point(A.k, m), L.point(B.k, m)); }
+        else { out.push(L.point(m, A.k), L.point(m, B.k)); }
+      } else if (A.o !== B.o){
+        out.push(A.o === 'v' ? L.point(A.k, B.k) : L.point(B.k, A.k));
+      }
+      out.push(L.point(B.x, B.y));
+    }
+    return tidy(removeSpurs(tidy(out), S*0.45, 1)).map(toLL);
+  }
+
+  // 本番用: 徒歩ルート検索で道に沿わせる
+  async function snapRoad(pts){
+    const k = 1 / Math.cos(pts[0][0] * Math.PI / 180);   // 実距離→投影座標の倍率
+    const wp = resampleP(pts.map(toP), 40 * k).map(toLL);
+    const out = [];
+    for (let s = 0; s < wp.length - 1; s += 49){
+      const chunk = wp.slice(s, s + 50);
+      const url = ROUTER + chunk.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(';')
+        + '?overview=full&geometries=geojson&steps=false';
+      const r = await fetch(url);
+      const js = await r.json();
+      if (js.code !== 'Ok') throw new Error(js.code);
+      const g = js.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+      out.push(...(out.length ? g.slice(1) : g));
+    }
+    return tidy(removeSpurs(tidy(out.map(toP)), 35 * k, 2 * k)).map(toLL);
+  }
+
+  let snapping = false;
+  $('bSnap').onclick = async () => {
+    if (snapping) return;
+    if (!strokes.length){ toast('先に線を描いてください'); return; }
+    snapping = true;
+    $('bSnap').classList.add('on');
+    toast('道に沿って補正中…');
+    const before = JSON.stringify(strokes);
+    try {
+      const next = [];
+      for (const s of strokes){
+        const r = DEMO ? snapGrid(s) : await snapRoad(s);
+        if (r.length >= 2) next.push(r);
+      }
+      pushHistory(before);
+      strokes = next;
+      render();
+      toast('補正しました(「戻す」で元に戻せます)');
+    } catch(err){
+      toast('補正できませんでした(通信を確認してください)');
+    }
+    snapping = false;
+    $('bSnap').classList.remove('on');
+  };
+
+  // ---------- ボタン ----------
+  $('bUndo').onclick = () => {
+    if (!history.length) return;
+    strokes = JSON.parse(history.pop());
+    render();
+  };
+  $('bClear').onclick = () => {
+    if (!strokes.length) return;
+    $('ask').style.display = 'flex';
+  };
+  $('askNo').onclick = () => { $('ask').style.display = 'none'; };
+  $('askYes').onclick = () => {
+    $('ask').style.display = 'none';
+    pushHistory();
+    strokes = [];
+    render();
+  };
+
+  let locMarker = null;
+  $('bLoc').onclick = () => {
+    if (DEMO){ toast('試用版では現在地は使えません(GitHub版で動作)'); return; }
+    if (!navigator.geolocation){ toast('この端末では現在地が使えません'); return; }
+    toast('現在地を取得中…');
+    navigator.geolocation.getCurrentPosition(pos => {
+      const ll = [pos.coords.latitude, pos.coords.longitude];
+      if (locMarker) markLayer.removeLayer(locMarker);
+      locMarker = L.circleMarker(ll, { radius:8, color:'#fff', weight:3, fillColor:'#3f6ee8', fillOpacity:1, interactive:false }).addTo(markLayer);
+      map.setView(ll, Math.max(map.getZoom(), 17));
+      toast('現在地に移動しました');
+    }, () => toast('現在地を取得できませんでした(位置情報の許可を確認)'),
+    { enableHighAccuracy:true, timeout:10000, maximumAge:30000 });
+  };
+
+  let toastTimer = null;
+  function toast(msg){
+    const t = $('toast');
+    t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2200);
+  }
+
+  // ---------- 検索(OpenStreetMap Nominatim) ----------
+  const results = $('results');
+  let searchMarker = null;
+  $('searchBox').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const q = $('q').value.trim();
+    if (!q) return;
+    $('q').blur();
+    if (DEMO){ toast('試用版では検索は使えません(GitHub版で動作)'); return; }
+    results.style.display = 'block';
+    results.innerHTML = '<div>検索中…</div>';
+    try {
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=ja&q=' + encodeURIComponent(q);
+      const r = await fetch(url);
+      const list = await r.json();
+      if (!list.length){ results.innerHTML = '<div>見つかりませんでした</div>'; return; }
+      results.innerHTML = '';
+      list.forEach(item => {
+        const d = document.createElement('div');
+        const parts = (item.display_name || '').split(',').map(s => s.trim());
+        d.textContent = item.name || parts[0];
+        const sm = document.createElement('small');
+        sm.textContent = parts.slice(1).reverse().join(' ');
+        d.appendChild(sm);
+        d.onclick = () => goTo(item);
+        results.appendChild(d);
+      });
+    } catch(err){
+      results.innerHTML = '<div>検索できませんでした(通信を確認してください)</div>';
+    }
+  });
+  function goTo(item){
+    results.style.display = 'none';
+    const ll = [parseFloat(item.lat), parseFloat(item.lon)];
+    const b = item.boundingbox;
+    if (b) map.fitBounds([[+b[0], +b[2]], [+b[1], +b[3]]], { maxZoom:17 });
+    else map.setView(ll, 17);
+    if (searchMarker) markLayer.removeLayer(searchMarker);
+    searchMarker = L.marker(ll, { interactive:false }).addTo(markLayer);
+  }
+  $('q').addEventListener('focus', () => { if (results.innerHTML) results.style.display = 'block'; });
+  map.on('movestart', () => { results.style.display = 'none'; });
+  el.addEventListener('pointerdown', () => { results.style.display = 'none'; $('q').blur(); });
+
+  map.on('moveend', save);
+  // 地図の拡大縮小で線の描画位置が変わるので消しゴム表示を消す
+  map.on('zoomstart', () => { eraserEl.style.display = 'none'; });
+
+  setMode('pan');
+  render(false);
+})();
+</script>
+</body>
+</html>
